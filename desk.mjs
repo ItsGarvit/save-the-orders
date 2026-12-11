@@ -135,16 +135,19 @@ function whatIfPanel(context) {
       edit(order.id + (flag.checked ? " flagged: cannot slip." : " no longer flagged."), flag.id);
     });
     const label = el("label", "protect", flag, " Cannot slip");
-    return el("div", "order-edit", timeField("edit-due-" + order.id, order.id + " · " + name(context, order.location) + " · " + order.units + " units, deadline", order.due, value => {
+    const caption = order.id + " · " + name(context, order.location) + " · " + order.units + " units";
+    const due = timeField("edit-due-" + order.id, caption, order.due, value => {
       (state.edits.orderDue ??= {})[order.id] = value; edit(order.id + " deadline changed. Plan withdrawn, review again.", "edit-due-" + order.id);
-    }), label);
+    });
+    due.querySelector("input").setAttribute("aria-label", caption + ", pickup deadline");
+    return el("div", "order-edit", due, label);
   });
   const reset = button("Undo all what-if changes", "");
   reset.id = "edits-reset";
   reset.disabled = !Object.keys(state.edits).length;
   reset.addEventListener("click", () => { state.edits = {}; edit("What-if changes cleared.", "edits-reset"); });
   return panel("What if…?", el("p", "panel-note", "Change a budget, an arrival time or a pickup deadline. Everything below recalculates. Flag orders that cannot slip."),
-    el("div", "form-fields", budget, ...quoteFields), el("div", "order-edits", ...orderFields), reset);
+    el("div", "whatif-top", budget, ...quoteFields), el("h3", "whatif-sub", "Pickup deadlines"), el("div", "order-edits", ...orderFields), el("div", "whatif-foot", reset));
 }
 
 function name(context, id) { return context.name(id); }
@@ -154,9 +157,10 @@ function planCard(context, key, plan, recommended) {
   const label = key === "none" ? "Do nothing" : strategies[key].label;
   const note = key === "none" ? "Let the disruption run. No spend." : strategies[key].note;
   const approved = state.plan?.key === key;
-  const spendLine = money.format(plan.cost) + " spent · " + money.format(context.scenario.budget - dispatchSpend(state.dispatches) - plan.cost) + " budget left";
-  const saved = plan.saved.length ? plan.saved.map(order => order.id + " (" + order.units + ")").join(", ") : "none";
-  const lost = plan.lost.length ? plan.lost.map(order => order.id + " (" + order.units + ")").join(", ") : "none";
+  const left = money.format(context.scenario.budget - dispatchSpend(state.dispatches) - plan.cost);
+  const chips = (orders, tone) => orders.length
+    ? el("span", "chips", ...orders.map(order => el("span", "chip " + tone, order.id + " · " + order.units)))
+    : el("span", "muted", "none");
   const lines = plan.dispatches.map(item => el("li", "", item.units + " units · " + item.kind + " " + item.quote + " → " + name(context, item.location) +
     " · ETA " + when(item.eta) + " · " + money.format(item.cost)));
   const approve = button(approved ? "Approved" : "Approve this plan", approved ? "" : "primary");
@@ -165,11 +169,15 @@ function planCard(context, key, plan, recommended) {
   approve.addEventListener("click", () => {
     state.plan = { key, ...plan, approvedAt: new Date().toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) };
     refresh("Plan approved: " + label + ". Instructions are ready for each team.", approve.id);
+    const target = document.getElementById("approved-plan");
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target?.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
   });
   return el("article", "plan-card" + (approved ? " approved" : "") + (recommended ? " recommended" : ""),
-    el("h3", "", label + (recommended ? " · suggested" : "")), el("p", "muted", note),
-    el("p", "", el("strong", "", "Saved: "), saved), el("p", "", el("strong", "", "Not saved: "), lost),
-    el("p", "", el("strong", "", spendLine)),
+    el("h3", "", label), ...(recommended ? [el("span", "tag", "Suggested")] : []), el("p", "muted", note),
+    el("div", "plan-row", el("span", "plan-row-label", "Saved"), chips(plan.saved, "covered")),
+    el("div", "plan-row", el("span", "plan-row-label", "Not saved"), chips(plan.lost, "risk")),
+    el("p", "plan-cost", el("strong", "number", money.format(plan.cost)), " spent · " + left + " budget left"),
     lines.length ? el("ul", "plan-lines", ...lines) : el("p", "muted", "No orders placed."), approve);
 }
 
@@ -218,6 +226,7 @@ function slipsPanel(context, team) {
   const rows = slips.map(slip => [el("div", "", el("strong", "", slip.team), el("small", "", slip.id)), el("div", "", slip.text)]);
   const parts = [panel(team ? "Instructions for you · approved " + state.plan.approvedAt : "Approved plan · instructions to pass on",
     listing(rows, "This plan places no orders. Nothing to send."), ...(team ? [] : [copyAll]))];
+  parts[0].id = "approved-plan";
   if (!team) parts.push(callPanel(context, calls));
   return parts;
 }
@@ -413,6 +422,9 @@ async function start() {
       const view = views[switcher.value];
       workspace.replaceChildren(...view({ scenario: live, base, state, shops, warehouses, name, board, all, refresh, feedback }));
       feedback.textContent = message;
+      clearTimeout(refresh.timer);
+      if (message) refresh.timer = setTimeout(() => { if (feedback.textContent === message) feedback.textContent = ""; }, 7000);
+      document.body.classList.add("ready");
       if (focusId) document.getElementById(focusId)?.focus();
     }
 
