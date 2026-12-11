@@ -1,5 +1,6 @@
 import {
   deliveryCancelled, pickupBoard, timelineDays, dispatchedUnits, dispatchSpend, dispatchLimit, recordDispatch,
+  applyEdits, planRecovery, noAction, residualScenario, callList, actionSlips, strategies,
 } from "./operations.mjs";
 
 export { deliveryCancelled, pickupBoard };
@@ -100,6 +101,136 @@ function shortageTimeline(scenario, shops, board) {
   return panel("Shortage timeline", table(headers, rows, "Shortage timeline by shop and date", "timeline"));
 }
 
+
+const inputTime = value => value.slice(0, 16);
+
+function numberField(id, caption, value, min, onChange) {
+  const input = el("input", "");
+  input.id = id; input.type = "number"; input.min = String(min); input.step = "1"; input.value = String(value);
+  input.addEventListener("change", () => { if (input.value !== "" && Number(input.value) >= min) onChange(Number(input.value)); });
+  return field(caption, input);
+}
+
+function timeField(id, caption, value, onChange) {
+  const input = el("input", "");
+  input.id = id; input.type = "datetime-local"; input.value = inputTime(value);
+  input.addEventListener("change", () => { if (input.value) onChange(input.value); });
+  return field(caption, input);
+}
+
+function whatIfPanel(context) {
+  const { base, scenario, state, refresh } = context;
+  const edit = (message, id) => { state.plan = null; refresh(message + (state.plan === null ? "" : ""), id); };
+  const budget = numberField("edit-budget", "Budget (INR)", scenario.budget, 0, value => {
+    state.edits.budget = value; edit("Budget changed. Any approved plan was withdrawn, review the options again.", "edit-budget");
+  });
+  const quoteFields = scenario.quotes.map(quote => timeField("edit-eta-" + quote.id,
+    quote.id + " arrival · " + (quote.kind === "backup supplier" ? "backup supplier" : "warehouse route"), quote.eta, value => {
+      (state.edits.quoteEta ??= {})[quote.id] = value; edit(quote.id + " arrival changed. Plan withdrawn, review again.", "edit-eta-" + quote.id);
+    }));
+  const orderFields = scenario.orders.map(order => {
+    const flag = el("input", ""); flag.type = "checkbox"; flag.id = "protect-" + order.id; flag.checked = state.protectedIds.has(order.id);
+    flag.addEventListener("change", () => {
+      if (flag.checked) state.protectedIds.add(order.id); else state.protectedIds.delete(order.id);
+      edit(order.id + (flag.checked ? " flagged: cannot slip." : " no longer flagged."), flag.id);
+    });
+    const label = el("label", "protect", flag, " Cannot slip");
+    return el("div", "order-edit", timeField("edit-due-" + order.id, order.id + " · " + name(context, order.location) + " · " + order.units + " units, deadline", order.due, value => {
+      (state.edits.orderDue ??= {})[order.id] = value; edit(order.id + " deadline changed. Plan withdrawn, review again.", "edit-due-" + order.id);
+    }), label);
+  });
+  const reset = button("Undo all what-if changes", "");
+  reset.id = "edits-reset";
+  reset.disabled = !Object.keys(state.edits).length;
+  reset.addEventListener("click", () => { state.edits = {}; edit("What-if changes cleared.", "edits-reset"); });
+  return panel("What if…?", el("p", "panel-note", "Change a budget, an arrival time or a pickup deadline. Everything below recalculates. Flag orders that cannot slip."),
+    el("div", "form-fields", budget, ...quoteFields), el("div", "order-edits", ...orderFields), reset);
+}
+
+function name(context, id) { return context.name(id); }
+
+function planCard(context, key, plan, recommended) {
+  const { state, refresh } = context;
+  const label = key === "none" ? "Do nothing" : strategies[key].label;
+  const note = key === "none" ? "Let the disruption run. No spend." : strategies[key].note;
+  const approved = state.plan?.key === key;
+  const spendLine = money.format(plan.cost) + " spent · " + money.format(context.scenario.budget - dispatchSpend(state.dispatches) - plan.cost) + " budget left";
+  const saved = plan.saved.length ? plan.saved.map(order => order.id + " (" + order.units + ")").join(", ") : "none";
+  const lost = plan.lost.length ? plan.lost.map(order => order.id + " (" + order.units + ")").join(", ") : "none";
+  const lines = plan.dispatches.map(item => el("li", "", item.units + " units · " + item.kind + " " + item.quote + " → " + name(context, item.location) +
+    " · ETA " + when(item.eta) + " · " + money.format(item.cost)));
+  const approve = button(approved ? "Approved" : "Approve this plan", approved ? "" : "primary");
+  approve.id = "approve-" + key;
+  approve.disabled = approved || key === "none";
+  approve.addEventListener("click", () => {
+    state.plan = { key, ...plan, approvedAt: new Date().toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) };
+    refresh("Plan approved: " + label + ". Instructions are ready for each team.", approve.id);
+  });
+  return el("article", "plan-card" + (approved ? " approved" : "") + (recommended ? " recommended" : ""),
+    el("h3", "", label + (recommended ? " · suggested" : "")), el("p", "muted", note),
+    el("p", "", el("strong", "", "Saved: "), saved), el("p", "", el("strong", "", "Not saved: "), lost),
+    el("p", "", el("strong", "", spendLine)),
+    lines.length ? el("ul", "plan-lines", ...lines) : el("p", "muted", "No orders placed."), approve);
+}
+
+function tradeOff(plans) {
+  const keys = Object.keys(strategies);
+  const signature = key => plans[key].saved.map(order => order.id).join("+");
+  const distinct = new Set(keys.map(signature));
+  if (distinct.size === 1) return "All three priorities give the same result here. Lower the budget, delay an arrival or flag an order to see them diverge.";
+  const parts = keys.map(key => strategies[key].label + " keeps " + (signature(key).replaceAll("+", ", ") || "nothing"));
+  return "These priorities disagree. " + parts.join("; ") + ". Choose by what matters: more promises kept, more units delivered, or soonest deadlines safe.";
+}
+
+function recoveryPanel(context) {
+  const { scenario, state, base, board } = context;
+  if (!state.cancelled) return panel("Recovery options", el("p", "empty", "Record the supplier cancellation to see what is at risk and how to recover."));
+  const baseline = noAction(scenario, true, state.dispatches);
+  if (!baseline.lost.length) return panel("Recovery options", el("p", "empty", "Every pickup is covered. No recovery needed."));
+  const residual = residualScenario(scenario, state.dispatches);
+  const options = { protectedIds: state.protectedIds, existing: state.dispatches };
+  const plans = Object.fromEntries(Object.keys(strategies).map(key => [key, planRecovery(residual, true, key, options)]));
+  const keys = Object.keys(strategies);
+  const suggested = state.protectedIds.size ? "pickups" : "pickups";
+  const protectedMissed = plans[suggested].protectedMissed;
+  const warn = protectedMissed.length
+    ? el("p", "alert", "Cannot protect " + protectedMissed.join(", ") + " with the current budget, stock and arrival times. Raise the budget or move a deadline.") : null;
+  return panel("Recovery options",
+    el("p", "panel-note", baseline.lost.length + " pickups at risk. Each option below is the best the stock, route capacity and budget allow for that priority."),
+    ...(warn ? [warn] : []),
+    el("p", "tradeoff", tradeOff(plans)),
+    el("div", "plan-grid", planCard(context, "none", baseline, false), ...keys.map(key => planCard(context, key, plans[key], key === suggested))));
+}
+
+function slipsPanel(context, team) {
+  const { scenario, state } = context;
+  if (!state.plan) return null;
+  const slips = actionSlips(scenario, state.plan, context.name, when).filter(slip => !team || slip.team === team);
+  const calls = callList(scenario, state.cancelled, state.plan);
+  const copyAll = button("Copy instructions", "");
+  copyAll.id = "copy-slips";
+  copyAll.addEventListener("click", async () => {
+    const text = [...slips.map(slip => slip.team + ": " + slip.text),
+      ...(team ? [] : calls.map(call => "CALL " + context.name(call.location) + " about " + call.id))].join("\n");
+    try { await navigator.clipboard.writeText(text); context.feedback.textContent = "Instructions copied."; }
+    catch { context.feedback.textContent = "Copy not available in this browser. Select the text instead."; }
+  });
+  const rows = slips.map(slip => [el("div", "", el("strong", "", slip.team), el("small", "", slip.id)), el("div", "", slip.text)]);
+  const parts = [panel(team ? "Instructions for you · approved " + state.plan.approvedAt : "Approved plan · instructions to pass on",
+    listing(rows, "This plan places no orders. Nothing to send."), ...(team ? [] : [copyAll]))];
+  if (!team) parts.push(callPanel(context, calls));
+  return parts;
+}
+
+function callPanel(context, calls) {
+  const rows = calls.map(call => [
+    el("div", "", el("strong", "code", call.id), el("small", "", context.name(call.location) + " · " + call.units + " units · promised " + when(call.due))),
+    el("div", "ledger-end", el("strong", "", "Call customer"), el("small", "",
+      (call.partial ? "Offer " + call.partial + " units now. " : "") + (call.restock ? "Rest can be ready from " + when(call.restock) + "." : "No restock is scheduled. Ask Purchasing."))),
+  ]);
+  return panel("Call list · pickups this plan cannot save", listing(rows, "No calls needed. This plan saves every pickup."));
+}
+
 function purchasingView(context) {
   const { scenario, state, shops, name, board, refresh } = context;
   const risks = board.filter(order => order.atRisk);
@@ -108,6 +239,7 @@ function purchasingView(context) {
   toggle.id = "supplier-toggle";
   toggle.addEventListener("click", () => {
     state.cancelled = !state.cancelled;
+    state.plan = null;
     refresh(state.cancelled ? "Supplier cancellation recorded." : "Original supplier schedule restored.", toggle.id);
   });
 
@@ -135,15 +267,19 @@ function purchasingView(context) {
     heading("Purchasing", scenario.supplier + (state.cancelled ? " · " + scenario.days + "-day dispatch pause" : " · Dispatches scheduled"), toggle),
     brief,
     shortageTimeline(scenario, shops, board),
+    whatIfPanel(context),
+    recoveryPanel(context),
+    ...(slipsPanel(context) ?? []),
     el("div", "columns",
       panel("Supplier deliveries", listing(deliveries, "No supplier deliveries.")),
       panel("Recovery quotes", el("p", "panel-note", money.format(scenario.budget) + " budget · " +
-        money.format(dispatchSpend(state.dispatches)) + " dispatched"),
+        money.format(dispatchSpend(context.all)) + " dispatched"),
       listing(quotes, "No quotes available."))),
   ];
 }
 
-function shopView({ scenario, state, shops, board, name, refresh }) {
+function shopView(context) {
+  const { scenario, state, shops, board, name, refresh } = context;
   const shop = shops.find(location => location.id === state.shop);
   if (!shop) return [heading("Shop pickup queue", "No shops in this scenario.")];
 
@@ -159,7 +295,7 @@ function shopView({ scenario, state, shops, board, name, refresh }) {
     el("td", "number", String(order.units)), el("td", "number", String(order.available)),
     el("td", "", pickupStatus(order)),
   ));
-  const incoming = state.dispatches.filter(dispatch => dispatch.location === shop.id).map(dispatch => [
+  const incoming = context.all.filter(dispatch => dispatch.location === shop.id).map(dispatch => [
     el("div", "", el("strong", "code", dispatch.id), el("small", "", name(dispatch.source))),
     el("div", "ledger-end", el("strong", "", dispatch.units + " units"), el("small", "", "ETA " + when(dispatch.eta))),
   ]);
@@ -168,14 +304,16 @@ function shopView({ scenario, state, shops, board, name, refresh }) {
     panel("Pickup commitments", el("p", "panel-note", (orders.length - risks) + " covered · " + risks + " at risk"),
       rows.length ? table(["Order", "Pickup deadline", "Units needed", "Available at deadline", "Stock check"],
         rows, shop.name + " pickup commitments") : el("p", "empty", "No pickups for this shop.")),
-    panel("Warehouse transfers", listing(incoming, "No manual transfers to this shop.")),
+    panel("Incoming stock", listing(incoming, "Nothing incoming from a plan or manual transfer.")),
+    ...(slipsPanel(context, shop.name) ?? []),
   ];
 }
 
-function warehouseView({ scenario, state, warehouses, name, refresh, feedback }) {
-  const spend = dispatchSpend(state.dispatches);
+function warehouseView(context) {
+  const { scenario, state, warehouses, name, refresh, feedback } = context;
+  const spend = dispatchSpend(context.all);
   const stockRows = warehouses.map(warehouse => {
-    const used = dispatchedUnits(state.dispatches, "source", warehouse.id);
+    const used = dispatchedUnits(context.all, "source", warehouse.id);
     return el("tr", "", el("td", "", warehouse.name), el("td", "number", String(warehouse.stock)),
       el("td", "number", String(used)), el("td", "number available", String(warehouse.stock - used)));
   });
@@ -183,9 +321,9 @@ function warehouseView({ scenario, state, warehouses, name, refresh, feedback })
   const quotes = scenario.quotes.filter(quote => warehouses.some(warehouse => warehouse.id === quote.source) &&
     quote.destinations.length);
   const dispatch = quotes.length
-    ? dispatchForm({ scenario, state, name, refresh, feedback }, quotes)
+    ? dispatchForm({ scenario, state, name, refresh, feedback, all: context.all }, quotes)
     : el("p", "empty", "No warehouse routes available.");
-  const history = state.dispatches.map(item => el("tr", "", el("td", "code", item.id),
+  const history = context.all.map(item => el("tr", "", el("td", "code", item.id),
     el("td", "", name(item.source)), el("td", "", name(item.location)), el("td", "", when(item.eta)),
     el("td", "number", String(item.units)), el("td", "number", money.format(item.cost))));
 
@@ -194,13 +332,14 @@ function warehouseView({ scenario, state, warehouses, name, refresh, feedback })
     el("div", "columns warehouse-columns",
       panel("Warehouse stock", table(["Warehouse", "Opening", "Dispatched", "Available"], stockRows, "Warehouse stock")),
       panel("Manual dispatch", dispatch)),
+    ...(slipsPanel(context, "Warehouse") ?? []),
     panel("Dispatch log", history.length
       ? table(["Transfer", "Warehouse", "Receiving shop", "ETA", "Units", "Cost"], history, "Dispatch log")
       : el("p", "empty", "No manual dispatches this shift.")),
   ];
 }
 
-function dispatchForm({ scenario, state, name, refresh, feedback }, quotes) {
+function dispatchForm({ scenario, state, name, refresh, feedback, all }, quotes) {
   const quote = quotes.find(item => item.id === state.quote) ?? quotes[0];
   state.quote = quote.id;
   if (!quote.destinations.includes(state.destination)) state.destination = quote.destinations[0];
@@ -212,7 +351,7 @@ function dispatchForm({ scenario, state, name, refresh, feedback }, quotes) {
   });
   destination.addEventListener("change", () => { state.destination = destination.value; });
 
-  const limit = dispatchLimit(scenario, state.dispatches, quote);
+  const limit = dispatchLimit(scenario, all, quote);
   const units = el("input", "");
   units.id = "dispatch-units";
   units.type = "number";
@@ -233,10 +372,11 @@ function dispatchForm({ scenario, state, name, refresh, feedback }, quotes) {
   form.addEventListener("submit", event => {
     event.preventDefault();
     try {
-      const item = recordDispatch(scenario, state.dispatches, quote, destination.value, units.valueAsNumber);
+      const item = recordDispatch(scenario, all, quote, destination.value, units.valueAsNumber);
+      item.id = "TX-" + String(state.dispatches.length + 1).padStart(3, "0");
       state.dispatches.push(item);
       refresh(item.id + " recorded · " + item.units + " units to " + name(item.location) + ".",
-        dispatchLimit(scenario, state.dispatches, quote) ? units.id : route.id);
+        dispatchLimit(scenario, [...all, item], quote) ? units.id : route.id);
     } catch (error) {
       feedback.textContent = error.message;
     }
@@ -256,7 +396,8 @@ async function start() {
     const warehouses = scenario.locations.filter(location => location.kind === "warehouse");
     const names = new Map(scenario.locations.map(location => [location.id, location.name]));
     const name = id => names.get(id) ?? id;
-    const state = { cancelled: false, dispatches: [], shop: shops[0]?.id };
+    const base = scenario;
+    const state = { cancelled: false, dispatches: [], shop: shops[0]?.id, edits: {}, protectedIds: new Set(), plan: null };
     const views = { purchasing: purchasingView, shop: shopView, warehouse: warehouseView };
 
     document.querySelector("#scenario").textContent = scenario.name;
@@ -266,9 +407,11 @@ async function start() {
       ? date.format(localDate(days[0])) + " – " + date.format(localDate(days.at(-1))) : "";
 
     function refresh(message = "", focusId) {
-      const board = pickupBoard(scenario, state.cancelled, state.dispatches);
+      const live = applyEdits(base, state.edits);
+      const all = [...state.dispatches, ...(state.plan?.dispatches ?? [])];
+      const board = pickupBoard(live, state.cancelled, all);
       const view = views[switcher.value];
-      workspace.replaceChildren(...view({ scenario, state, shops, warehouses, name, board, refresh, feedback }));
+      workspace.replaceChildren(...view({ scenario: live, base, state, shops, warehouses, name, board, all, refresh, feedback }));
       feedback.textContent = message;
       if (focusId) document.getElementById(focusId)?.focus();
     }
