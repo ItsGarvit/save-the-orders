@@ -120,7 +120,7 @@ function timeField(id, caption, value, onChange) {
 
 function whatIfPanel(context) {
   const { base, scenario, state, refresh } = context;
-  const edit = (message, id) => { state.plan = null; refresh(message + (state.plan === null ? "" : ""), id); };
+  const edit = (message, id) => { state.plan = null; state.rejected.clear(); refresh(message, id); };
   const budget = numberField("edit-budget", "Budget (INR)", scenario.budget, 0, value => {
     state.edits.budget = value; edit("Budget changed. Any approved plan was withdrawn, review the options again.", "edit-budget");
   });
@@ -173,12 +173,32 @@ function planCard(context, key, plan, recommended) {
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     target?.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
   });
-  return el("article", "plan-card" + (approved ? " approved" : "") + (recommended ? " recommended" : ""),
+  const rejection = state.rejected.get(key);
+  if (rejection !== undefined) approve.disabled = true;
+  let decision = approve;
+  if (key !== "none") {
+    const reject = button(rejection !== undefined ? "Undo reject" : "Reject", "");
+    reject.id = "reject-" + key;
+    const reason = el("input", "reject-reason");
+    reason.id = "reason-" + key; reason.type = "text"; reason.placeholder = "Reason (optional)";
+    reason.maxLength = 120; reason.setAttribute("aria-label", "Reason for rejecting " + label);
+    reason.value = rejection ?? "";
+    reason.hidden = rejection !== undefined;
+    reject.addEventListener("click", () => {
+      if (rejection !== undefined) { state.rejected.delete(key); refresh("Rejection undone: " + label + ".", reject.id); return; }
+      state.rejected.set(key, reason.value.trim() || "No reason given");
+      if (state.plan?.key === key) state.plan = null;
+      refresh("Plan rejected: " + label + ". Choose another option or change the what-if inputs.", reject.id);
+    });
+    decision = el("div", "plan-decision", reason, el("div", "plan-buttons", approve, reject));
+  }
+  const rejectedNote = rejection !== undefined ? el("p", "rejected-note", "Rejected by planner · " + rejection) : null;
+  return el("article", "plan-card" + (approved ? " approved" : "") + (rejection !== undefined ? " rejected" : "") + (recommended ? " recommended" : ""),
     el("h3", "", label), ...(recommended ? [el("span", "tag", "Suggested")] : []), el("p", "muted", note),
     el("div", "plan-row", el("span", "plan-row-label", "Saved"), chips(plan.saved, "covered")),
     el("div", "plan-row", el("span", "plan-row-label", "Not saved"), chips(plan.lost, "risk")),
     el("p", "plan-cost", el("strong", "number", money.format(plan.cost)), " spent · " + left + " budget left"),
-    lines.length ? el("ul", "plan-lines", ...lines) : el("p", "muted", "No orders placed."), approve);
+    lines.length ? el("ul", "plan-lines", ...lines) : el("p", "muted", "No orders placed."), ...(rejectedNote ? [rejectedNote] : []), decision);
 }
 
 function tradeOff(plans) {
@@ -248,7 +268,7 @@ function purchasingView(context) {
   toggle.id = "supplier-toggle";
   toggle.addEventListener("click", () => {
     state.cancelled = !state.cancelled;
-    state.plan = null;
+    state.plan = null; state.rejected.clear();
     refresh(state.cancelled ? "Supplier cancellation recorded." : "Original supplier schedule restored.", toggle.id);
   });
 
@@ -413,7 +433,7 @@ async function start() {
     const names = new Map(scenario.locations.map(location => [location.id, location.name]));
     const name = id => names.get(id) ?? id;
     const base = scenario;
-    const state = { cancelled: false, dispatches: [], shop: shops[0]?.id, edits: {}, protectedIds: new Set(), plan: null };
+    const state = { cancelled: false, dispatches: [], shop: shops[0]?.id, edits: {}, protectedIds: new Set(), plan: null, rejected: new Map() };
     const views = { purchasing: purchasingView, shop: shopView, warehouse: warehouseView };
 
     document.querySelector("#scenario").textContent = scenario.name;
