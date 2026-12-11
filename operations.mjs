@@ -215,7 +215,7 @@ export function actionSlips(scenario, plan, name, fmt = value => value.replace("
   for (const item of plan.dispatches) {
     const outside = !scenario.locations.some(location => location.id === item.source);
     slips.push(outside
-      ? { team: "Purchasing", id: item.id, text: "Place order with " + item.source + ": " + item.units + " units for " + name(item.location) + ", ETA " + fmt(item.eta) + ". Spend " + item.cost + "." }
+      ? { team: "Purchasing", id: item.id, text: "Place order with " + item.source + ": " + item.units + " units for " + name(item.location) + ", ETA " + fmt(item.eta) + ". Spend INR " + item.cost + "." }
       : { team: "Warehouse", id: item.id, text: "Pick and send " + item.units + " units from " + name(item.source) + " to " + name(item.location) + " on " + item.quote + ". ETA " + fmt(item.eta) + "." });
     slips.push({ team: name(item.location), id: item.id, text: "Expect " + item.units + " units at " + fmt(item.eta) + ". Hold them for the orders saved by this plan." });
   }
