@@ -96,7 +96,7 @@ def receipt_index(deliveries):
     # receipts = {delivery.day: delivery.order.units for delivery in deliveries}
     receipts = defaultdict(int)
     for delivery in deliveries:
-        if delivery.note == "Due in window" and delivery.order.status != "in transit":
+        if delivery.note == "Due in window":
             order = delivery.order
             receipts[order.warehouse, order.product, delivery.day] += order.units
     return receipts
