@@ -18,7 +18,7 @@ class Supplier:
 
     @property
     def lead_days(self):
-        return self.lead_weeks
+        return self.lead_weeks * 7
 
 
 @dataclass(frozen=True)
