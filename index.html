@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Save the Orders</title>
+  <link rel="stylesheet" href="desk.css">
+  <script type="module" src="desk.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">Skip to workspace</a>
+  <header class="toolbar">
+    <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span>Save the Orders</a>
+    <div class="switcher">
+      <label for="switch">Switch workspace</label>
+      <select id="switch" disabled>
+        <option value="purchasing">Purchasing</option>
+        <option value="shop">Shop staff</option>
+        <option value="warehouse">Warehouse</option>
+      </select>
+    </div>
+  </header>
+  <main>
+    <div class="page-context" id="context" hidden>
+      <p id="scenario"></p>
+      <p><span id="product"></span><span id="date-range"></span></p>
+    </div>
+    <div id="workspace" tabindex="-1"></div>
+    <p class="message" id="feedback" role="status">Loading pickup orders.</p>
+  </main>
+  <footer>Demo data · Indore · All times in IST</footer>
+</body>
+</html>
