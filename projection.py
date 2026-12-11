@@ -71,8 +71,13 @@ class DemandBook:
         units = self.daily[key]
         return Decimal(sum(units)) / len(units) if units else Decimal(0)
 
+    def weekday_average(self, key, weekday):
+        units = self.by_weekday.get((key, weekday))
+        return Decimal(sum(units)) / len(units) if units else self.baseline(key)
+
     def estimate(self, key, when, percent):
-        average = self.baseline(key)
+        # Fitted weekday profile: mean of past sales on the same weekday.
+        average = self.weekday_average(key, when.weekday())
         scaled = average * (1 + percent / Decimal(100))
         return int(scaled.to_integral_value(rounding=ROUND_CEILING))
 
