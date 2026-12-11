@@ -252,8 +252,15 @@ function purchasingView(context) {
     refresh(state.cancelled ? "Supplier cancellation recorded." : "Original supplier schedule restored.", toggle.id);
   });
 
+  const pips = el("div", "pips", ...board.map((order, index) => {
+    const pip = el("span", "pip " + (order.atRisk ? "pip-risk" : "pip-ok"));
+    pip.style.setProperty("--i", String(index));
+    pip.title = order.id + (order.atRisk ? " at risk" : " covered");
+    return pip;
+  }));
+  pips.setAttribute("aria-hidden", "true");
   const brief = el("div", "brief", el("strong", "brief-count", String(risks.length) + " / " + board.length),
-    el("div", "", el("strong", "", "pickups at risk"),
+    el("div", "brief-text", el("strong", "", "pickups at risk"), pips,
       el("p", "", first ? "First shortage · " + name(first.location) + " · " + first.id + " · " + when(first.due) +
         " · " + (first.units - first.available) + " units short" : (board.length ? "All scheduled pickups are covered." : "No pickups scheduled."))));
   brief.classList.toggle("has-risk", Boolean(first));
@@ -428,11 +435,22 @@ async function start() {
       if (focusId) document.getElementById(focusId)?.focus();
     }
 
+    const tabs = [...document.querySelectorAll("[data-view]")];
+    const syncTabs = () => tabs.forEach(tab => tab.setAttribute("aria-current", tab.dataset.view === switcher.value ? "page" : "false"));
+    tabs.forEach(tab => tab.addEventListener("click", () => {
+      if (switcher.value === tab.dataset.view) return;
+      switcher.value = tab.dataset.view;
+      switcher.dispatchEvent(new Event("change"));
+    }));
+
     switcher.value = "purchasing";
+    document.body.classList.add("intro");
+    setTimeout(() => document.body.classList.remove("intro"), 1400);
     refresh();
     document.querySelector("#context").hidden = false;
     switcher.disabled = false;
-    switcher.addEventListener("change", () => refresh());
+    tabs.forEach(tab => { tab.disabled = false; });
+    switcher.addEventListener("change", () => { syncTabs(); refresh(); });
   } catch (error) {
     feedback.textContent = "Pickup data did not load. Check data/pickups.json and serve this folder over HTTP.";
     feedback.classList.add("error");

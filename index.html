@@ -4,22 +4,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Save the Orders</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 rx=%274%27 fill=%27%2312202f%27/%3E%3Cpath d=%27M3.5 5h9M3.5 11h9M5 5v6M8 5v6M11 5v6%27 stroke=%27%23ffc21a%27 stroke-width=%271.5%27/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/bricolage-grotesque-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="desk.css">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 rx=%273%27 fill=%27%23252337%27/%3E%3Cpath d=%27M3 4h10M3 12h10M4 4v8M8 4v8M12 4v8%27 stroke=%27%23cbbaff%27 stroke-width=%271.5%27/%3E%3C/svg%3E">
   <script type="module" src="desk.mjs"></script>
 </head>
 <body>
   <a class="skip" href="#workspace">Skip to workspace</a>
   <header class="toolbar">
     <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span>Save the Orders</a>
-    <div class="switcher">
-      <label for="switch">Switch workspace</label>
-      <select id="switch" disabled>
-        <option value="purchasing">Purchasing</option>
-        <option value="shop">Shop staff</option>
-        <option value="warehouse">Warehouse</option>
-      </select>
-    </div>
+    <nav class="tabs" aria-label="Workspace">
+      <button type="button" class="tab" data-view="purchasing" aria-current="page" disabled>Purchasing</button>
+      <button type="button" class="tab" data-view="shop" aria-current="false" disabled>Shop staff</button>
+      <button type="button" class="tab" data-view="warehouse" aria-current="false" disabled>Warehouse</button>
+    </nav>
+    <select id="switch" aria-label="Switch workspace" hidden disabled>
+      <option value="purchasing">Purchasing</option>
+      <option value="shop">Shop staff</option>
+      <option value="warehouse">Warehouse</option>
+    </select>
   </header>
   <main>
     <div class="page-context" id="context" hidden>
