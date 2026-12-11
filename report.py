@@ -1,6 +1,7 @@
 from datetime import timedelta
 from html import escape
 
+from actions_view import CSS as ACTION_CSS, actions_section
 from stock_report import catalogue, shortage_overview, warehouse_index
 
 
@@ -116,16 +117,18 @@ def write_report(path, network, scenario, projection):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} | Disruption Planner</title>
-<style>{STYLE}</style>
+<style>{STYLE}{ACTION_CSS}</style>
 <main>
 <header>
 <h1>{title}</h1>
 <p>{dates} · {projection.history_days} days of sales history</p>
+<p>Demand source: {escape(projection.demand_source)}.</p>
 <p>{supplier_name} offline from day {scenario.offline_day} for {scenario.offline_days} days.
 Regular lead time {supplier.lead_days} days. Demand adjustments: {escape(adjustments or 'none')}.</p>
 <p><strong>{flagged} stock lines flagged · {missed} units missed</strong></p>
 </header>
-<nav aria-label="Report sections"><a href="#stock">Stock</a><a href="#orders">Orders</a><a href="#days">Day by day</a></nav>
+<nav aria-label="Report sections"><a href="../">Pickup Desk</a><a href="#actions">Actions</a><a href="#stock">Stock</a><a href="#orders">Orders</a><a href="#days">Day by day</a></nav>
+<section id="actions">{actions_section(network, projection, scenario)}</section>
 <section id="stock"><h2>Stock by warehouse</h2><h3>Shortages</h3>{shortage_overview(network, projection.balances, table)}<h3>All stock lines</h3><p>{warehouse_index(network, projection.balances)}</p>
 <p>Opening cover uses opening stock and average demand. Daily receipts are available before demand.</p>
 {balance_table(network, projection)}</section>

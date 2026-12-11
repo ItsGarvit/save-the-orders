@@ -229,3 +229,4 @@ tbody tr:hover td { background: #f7f9fb; }
 .reject-reason { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 14px; background: var(--paper); }
 .plan-card.rejected { opacity: .72; border-style: dashed; }
 .rejected-note { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+.tab-link { display: inline-flex; align-items: center; text-decoration: none; }

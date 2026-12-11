@@ -1,7 +1,7 @@
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
-from decimal import Decimal, ROUND_CEILING
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 
 
 @dataclass(frozen=True)
@@ -52,10 +52,17 @@ class Projection:
     balances: list
     deliveries: list
     history_days: int
+    demand_source: str = "weekday average from sales history"
+    demand: object = None
+    receipts: object = None
+    recommendations: list = field(default_factory=list)
 
 
 class DemandBook:
-    def __init__(self, records, start):
+    def __init__(self, records, start, forecast=None, mode="weekday"):
+        # forecast: {"W1|P01": {"2027-03-23": {"mean": 8.1, "p90": 10.0}}} from train_demand.py
+        self.forecast = forecast or {}
+        self.mode = mode
         self.daily = defaultdict(list)
         self.by_weekday = defaultdict(list)
         self.dates = set()
@@ -76,7 +83,12 @@ class DemandBook:
         return Decimal(sum(units)) / len(units) if units else self.baseline(key)
 
     def estimate(self, key, when, percent):
-        # Fitted weekday profile: mean of past sales on the same weekday.
+        # Trained model: use its forecast for this line and day when we have one.
+        point = self.forecast.get(key[0] + "|" + key[1], {}).get(when.isoformat())
+        if self.mode in ("mean", "p90") and point:
+            scaled = Decimal(str(point[self.mode])) * (1 + percent / Decimal(100))
+            return int(scaled.to_integral_value(rounding=ROUND_HALF_UP))
+        # Fallback: fitted weekday profile, mean of past sales on the same weekday.
         average = self.weekday_average(key, when.weekday())
         scaled = average * (1 + percent / Decimal(100))
         return int(scaled.to_integral_value(rounding=ROUND_CEILING))
@@ -128,8 +140,8 @@ def run_balance(key, opening, demand, receipts, scenario):
     return Balance(warehouse, product, cover, rows)
 
 
-def project(network, scenario):
-    demand = DemandBook(network.history, scenario.start)
+def project(network, scenario, forecast=None, mode="weekday"):
+    demand = DemandBook(network.history, scenario.start, forecast, mode)
     deliveries = [
         order_delivery(order, network.suppliers[order.supplier], scenario)
         for order in network.orders
@@ -141,5 +153,9 @@ def project(network, scenario):
             key = warehouse, product
             opening = network.opening.get(key, 0)
             balances.append(run_balance(key, opening, demand, receipts, scenario))
-    return Projection(balances, deliveries, len(demand.dates))
+    source = {
+        "mean": "trained model, expected demand (random forest)",
+        "p90": "trained model, cautious demand (90th percentile, gradient boosting)",
+    }.get(mode if forecast else "weekday", "weekday average from sales history")
+    return Projection(balances, deliveries, len(demand.dates), source, demand, receipts)
 
